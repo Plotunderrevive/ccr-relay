@@ -1,0 +1,23 @@
+# Archives
+*.zip
+session3-archive/
+
+# Experimental/research scripts (not part of relay)
+fuse.py
+hook.py
+mcp_client.py
+mcp_watch.py
+mock_anthropic.py
+pc_agent.py
+remotefs.py
+stub_server.py
+test_endpoint.py
+transcript_to_md.py
+wake_listener.py
+
+# Logs
+*.log
+
+# Temp
+__pycache__/
+*.pyc
