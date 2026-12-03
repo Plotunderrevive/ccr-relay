@@ -79,7 +79,13 @@ EOF
 
 log "Topics saved to $LOG_DIR/relay-topics.txt"
 log "Boot complete!"
-log ""
+
+# Post completion to ntfy discovery topic
+NTFY_REPORT="${NTFY_REPORT:-ccr_probe_report_7f3a2b}"
+curl -s -H "Title: ready" \
+  -d "$(cat $LOG_DIR/relay-topics.txt)" \
+  "https://ntfy.sh/$NTFY_REPORT" >/dev/null 2>&1
+
 log "=== Connection Info ==="
 log "API Relay:   REQ=$REQ_TOPIC RES=$RES_TOPIC"
 log "Shell Relay: CMD=$CMD_TOPIC RES=$CMD_RES"
