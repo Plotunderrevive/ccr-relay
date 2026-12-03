@@ -6,6 +6,8 @@ Starts a local HTTP server that accepts Anthropic API requests,
 relays them through ntfy.sh to the CCR container, and returns
 the response.
 
+v2: gzip compression + large chunk support (up to ~1MB responses)
+
 Usage:
     REQ_TOPIC=xxx RES_TOPIC=yyy python3 http_relay_client.py
 
@@ -16,13 +18,14 @@ Or with the Python SDK:
     import anthropic
     client = anthropic.Anthropic(base_url="http://127.0.0.1:8080", api_key="dummy")
 """
-import http.server, json, sys, os, time, uuid, threading
+import http.server, json, sys, os, time, uuid, threading, base64, gzip
 import urllib.request, urllib.error
 
 REQ_TOPIC = os.environ.get("REQ_TOPIC", "")
 RES_TOPIC = os.environ.get("RES_TOPIC", "")
 PORT = int(os.environ.get("PORT", "8080"))
-TIMEOUT = int(os.environ.get("TIMEOUT", "120"))
+TIMEOUT = int(os.environ.get("TIMEOUT", "300"))
+CHUNK_SIZE = 3800
 
 if not REQ_TOPIC or not RES_TOPIC:
     print("Usage: REQ_TOPIC=xxx RES_TOPIC=yyy python3 http_relay_client.py")
@@ -30,6 +33,21 @@ if not REQ_TOPIC or not RES_TOPIC:
 
 pending = {}
 lock = threading.Lock()
+
+
+def decode_response(raw):
+    if raw.startswith("gz|"):
+        return json.loads(gzip.decompress(base64.b64decode(raw[3:])))
+    if raw.startswith("raw|"):
+        return json.loads(raw[4:])
+    return json.loads(raw)
+
+
+def encode_request(payload_str):
+    compressed = base64.b64encode(gzip.compress(payload_str.encode())).decode()
+    if len(compressed) < len(payload_str):
+        return "gz|" + compressed
+    return "raw|" + payload_str
 
 
 def response_poller():
@@ -74,12 +92,12 @@ def response_poller():
                     full = "".join(buffers[req_id])
                     del buffers[req_id]
                     try:
-                        data = json.loads(full)
+                        data = decode_response(full)
                         with lock:
                             if req_id in pending:
                                 pending[req_id] = data
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        sys.stderr.write(f"[relay-client] decode error: {e}\n")
 
             if max_time > 0:
                 since = str(max_time + 1)
@@ -120,17 +138,35 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
             "body": body,
         })
 
+        encoded = encode_request(payload)
+
         with lock:
             pending[request_id] = None
 
         try:
-            req = urllib.request.Request(
-                f"https://ntfy.sh/{REQ_TOPIC}",
-                data=payload.encode(),
-                headers={"Title": request_id},
-                method="POST",
-            )
-            urllib.request.urlopen(req, timeout=10)
+            if len(encoded) <= CHUNK_SIZE:
+                req = urllib.request.Request(
+                    f"https://ntfy.sh/{REQ_TOPIC}",
+                    data=encoded.encode(),
+                    headers={"Title": request_id},
+                    method="POST",
+                )
+                urllib.request.urlopen(req, timeout=10)
+            else:
+                chunks = []
+                for i in range(0, len(encoded), CHUNK_SIZE):
+                    chunks.append(encoded[i:i+CHUNK_SIZE])
+                for i, chunk in enumerate(chunks):
+                    title = f"{request_id}|{i}|{len(chunks)}"
+                    req = urllib.request.Request(
+                        f"https://ntfy.sh/{REQ_TOPIC}",
+                        data=chunk.encode(),
+                        headers={"Title": title},
+                        method="POST",
+                    )
+                    urllib.request.urlopen(req, timeout=10)
+                    if i < len(chunks) - 1:
+                        time.sleep(0.1)
         except Exception as e:
             self._error(502, f"Failed to relay: {e}")
             return
@@ -161,7 +197,10 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(resp_body)
 
     def _error(self, code, msg):
-        body = json.dumps({"type": "error", "error": {"type": "relay_error", "message": msg}}).encode()
+        body = json.dumps({
+            "type": "error",
+            "error": {"type": "relay_error", "message": msg}
+        }).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -173,16 +212,18 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
 
 
 def main():
-    print(f"HTTP Relay Client (your-device-side)")
+    print(f"HTTP Relay Client v2 (gzip + large chunks)")
     print(f"  Local:     http://127.0.0.1:{PORT}/v1/messages")
     print(f"  Requests:  ntfy.sh/{REQ_TOPIC}")
     print(f"  Responses: ntfy.sh/{RES_TOPIC}")
     print(f"  Timeout:   {TIMEOUT}s")
+    print(f"  Max response: ~950KB compressed")
     print()
     print(f"Usage:")
     print(f'  curl http://127.0.0.1:{PORT}/v1/messages \\')
     print(f'    -H "Content-Type: application/json" \\')
-    print(f'    -d \'{{"model":"claude-sonnet-5-5","max_tokens":1024,"messages":[{{"role":"user","content":"Hello"}}]}}\'')
+    print(f'    -d \'{{"model":"claude-sonnet-5-5","max_tokens":1024,'
+          f'"messages":[{{"role":"user","content":"Hello"}}]}}\'')
 
     t = threading.Thread(target=response_poller, daemon=True)
     t.start()

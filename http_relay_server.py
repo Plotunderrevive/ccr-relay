@@ -5,16 +5,20 @@ http_relay_server.py — Server-side (runs INSIDE CCR container).
 Polls ntfy.sh for HTTP request payloads, forwards them to the local
 Anthropic API endpoint, and sends responses back via ntfy.sh.
 
+v2: gzip compression + large chunk support (up to ~1MB responses)
+
 Usage:
     REQ_TOPIC=xxx RES_TOPIC=yyy python3 -I http_relay_server.py
 """
-import http.server, json, sys, os, time, threading, uuid
+import json, sys, os, time, threading, uuid, base64, gzip
 import urllib.request, urllib.error
 
 REQ_TOPIC = os.environ.get("REQ_TOPIC", "")
 RES_TOPIC = os.environ.get("RES_TOPIC", "")
 LOCAL_ENDPOINT = os.environ.get("LOCAL_ENDPOINT", "http://127.0.0.1:8080")
 POLL_INTERVAL = 1
+CHUNK_SIZE = 3800
+MAX_CHUNKS = 256
 
 if not REQ_TOPIC or not RES_TOPIC:
     print("Usage: REQ_TOPIC=xxx RES_TOPIC=yyy python3 -I http_relay_server.py")
@@ -39,6 +43,21 @@ def poll_requests(since):
         return []
 
 
+def reassemble_chunked(title, body, buffers):
+    parts = title.split("|")
+    if len(parts) == 3:
+        req_id, idx, total = parts[0], int(parts[1]), int(parts[2])
+        if req_id not in buffers:
+            buffers[req_id] = [None] * total
+        if idx < total:
+            buffers[req_id][idx] = body
+        if all(c is not None for c in buffers[req_id]):
+            full = "".join(buffers[req_id])
+            del buffers[req_id]
+            return req_id, full
+    return None, None
+
+
 def send_response(request_id, status, headers, body):
     payload = json.dumps({
         "request_id": request_id,
@@ -46,37 +65,57 @@ def send_response(request_id, status, headers, body):
         "headers": headers,
         "body": body,
     })
+    compressed = base64.b64encode(gzip.compress(payload.encode())).decode()
+    is_compressed = len(compressed) < len(payload)
+    data_to_send = compressed if is_compressed else payload
+    prefix = "gz|" if is_compressed else "raw|"
+    data_to_send = prefix + data_to_send
+
     chunks = []
-    MAX = 4000
-    for i in range(0, len(payload), MAX):
-        chunks.append(payload[i:i+MAX])
-        if len(chunks) >= 8:
+    for i in range(0, len(data_to_send), CHUNK_SIZE):
+        chunks.append(data_to_send[i:i+CHUNK_SIZE])
+        if len(chunks) >= MAX_CHUNKS:
             break
 
     for i, chunk in enumerate(chunks):
-        data = chunk.encode("utf-8")
         title = f"{request_id}|{i}|{len(chunks)}"
         req = urllib.request.Request(
             f"https://ntfy.sh/{RES_TOPIC}",
-            data=data,
+            data=chunk.encode("utf-8"),
             headers={"Title": title},
             method="POST",
         )
         try:
             urllib.request.urlopen(req, timeout=10)
         except Exception as e:
-            print(f"[!] send error: {e}", file=sys.stderr)
+            print(f"[!] chunk {i}/{len(chunks)} send error: {e}", file=sys.stderr)
         if i < len(chunks) - 1:
-            time.sleep(0.2)
+            time.sleep(0.1)
+
+    sz = len(payload)
+    csz = len(data_to_send)
+    ratio = f"{sz/csz:.1f}x" if is_compressed else "none"
+    print(f"[>] {request_id} sent {len(chunks)} chunks ({csz}b, compress={ratio})")
+
+
+def decode_request_payload(raw):
+    if raw.startswith("gz|"):
+        return json.loads(gzip.decompress(base64.b64decode(raw[3:])))
+    if raw.startswith("raw|"):
+        return json.loads(raw[4:])
+    return json.loads(raw)
 
 
 def handle_request(msg):
     try:
-        payload = json.loads(msg["message"])
+        payload = decode_request_payload(msg["message"])
     except Exception:
-        return
+        try:
+            payload = json.loads(msg["message"])
+        except Exception:
+            return
 
-    request_id = payload.get("request_id", str(uuid.uuid4())[:8])
+    request_id = payload.get("request_id", uuid.uuid4().hex[:8])
     method = payload.get("method", "POST")
     path = payload.get("path", "/v1/messages")
     body = payload.get("body", "")
@@ -112,12 +151,15 @@ def handle_request(msg):
         print(f"[!] {request_id} error: {e}", file=sys.stderr)
 
 
+req_buffers = {}
+
+
 def main():
-    print(f"HTTP Relay Server (container-side)")
+    print(f"HTTP Relay Server v2 (gzip + large chunks)")
     print(f"  Requests:  ntfy.sh/{REQ_TOPIC}")
     print(f"  Responses: ntfy.sh/{RES_TOPIC}")
     print(f"  Backend:   {LOCAL_ENDPOINT}")
-    print(f"  Polling every {POLL_INTERVAL}s")
+    print(f"  Max response: ~{CHUNK_SIZE * MAX_CHUNKS // 1024}KB compressed")
 
     since = str(int(time.time()))
     while True:
@@ -132,7 +174,15 @@ def main():
                 if msg_id in seen_ids:
                     continue
                 seen_ids.add(msg_id)
-                threading.Thread(target=handle_request, args=(msg,), daemon=True).start()
+
+                title = msg.get("title", "")
+                if "|" in title:
+                    _, full = reassemble_chunked(title, msg.get("message", ""), req_buffers)
+                    if full:
+                        fake_msg = {"message": full}
+                        threading.Thread(target=handle_request, args=(fake_msg,), daemon=True).start()
+                else:
+                    threading.Thread(target=handle_request, args=(msg,), daemon=True).start()
 
             if max_time > 0:
                 since = str(max_time + 1)
