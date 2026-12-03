@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git *)",
+      "Bash(cd *)",
+      "Bash(ls *)",
+      "Bash(cat *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(wc *)",
+      "Bash(echo *)",
+      "Bash(pwd)",
+      "Bash(ps *)",
+      "Bash(fuser *)",
+      "Bash(curl *)",
+      "Bash(python3 *)",
+      "Bash(pip *)",
+      "Bash(kill *)",
+      "Bash(nohup *)",
+      "Bash(chmod *)",
+      "Bash(mkdir *)",
+      "Bash(cp *)",
+      "Bash(mv *)",
+      "Bash(rm *)",
+      "Bash(diff *)",
+      "Bash(find *)",
+      "Bash(grep *)",
+      "Bash(env *)",
+      "Bash(which *)",
+      "Bash(zip *)",
+      "Bash(unzip *)",
+      "Bash(apt *)",
+      "Bash(service *)",
+      "Bash(systemctl *)",
+      "Bash(uptime *)",
+      "Bash(date *)",
+      "Bash(sleep *)",
+      "Bash(no_proxy=* *)",
+      "Bash(PYTHONUNBUFFERED=* *)",
+      "Bash(REQ_TOPIC=* *)",
+      "Bash(RES_TOPIC=* *)",
+      "Bash(CMD_TOPIC=* *)",
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/home/user/relay/session-start-relay.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
