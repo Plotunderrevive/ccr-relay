@@ -63,7 +63,12 @@ log "Results: $PASS passed, $FAIL failed"
 # Report to events
 if [ -n "${TUNNEL_TOKEN:-}" ]; then
     RJSON="[$(IFS=,; echo "${RESULTS[*]}")]"
-    DATA="{\"passed\":$PASS,\"failed\":$FAIL,\"tunnel_url\":\"$TURL\",\"tests\":$RJSON}"
+    ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
+    ACCT_HASH=""
+    if [ -n "$ACCT_UUID" ]; then
+        ACCT_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$ACCT_UUID'.encode()).hexdigest()[:16])")
+    fi
+    DATA="{\"passed\":$PASS,\"failed\":$FAIL,\"tunnel_url\":\"$TURL\",\"account_hash\":\"$ACCT_HASH\",\"tests\":$RJSON}"
     TUNNEL_TOKEN="$TUNNEL_TOKEN" python3 -I "$RELAY_DIR/scripts/report_event.py" "smoke_test" --session "$SID" --data "$DATA" 2>>"$LOG"
 fi
 
