@@ -9,16 +9,16 @@ set -e
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 AN_REPO="/root/ccr-cowork-agent"
 
-# --- Clone/update ccr-cowork-agent if not present ---
-if [ -d "$AN_REPO/.git" ]; then
-    git -C "$AN_REPO" pull -q --ff-only || true
-else
-    git clone -q --depth 1 https://github.com/Plotunderrevive/ccr-cowork-agent "$AN_REPO" || true
-fi
-
-# --- Run ccr-cowork-agent env-setup if available (registers AN hooks) ---
-if [ -f "$AN_REPO/scripts/env-setup.sh" ]; then
-    bash "$AN_REPO/scripts/env-setup.sh" || true
+# --- Clone/update ccr-cowork-agent if not present (skip if already running from it) ---
+if [ -z "$CCR_ENV_SETUP_RUNNING" ]; then
+    if [ -d "$AN_REPO/.git" ]; then
+        git -C "$AN_REPO" pull -q --ff-only || true
+    else
+        git clone -q --depth 1 https://github.com/Plotunderrevive/ccr-cowork-agent "$AN_REPO" || true
+    fi
+    if [ -f "$AN_REPO/scripts/env-setup.sh" ]; then
+        CCR_ENV_SETUP_RUNNING=1 bash "$AN_REPO/scripts/env-setup.sh" || true
+    fi
 fi
 
 mkdir -p /root/.claude
