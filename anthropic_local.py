@@ -37,13 +37,26 @@ def _read_token():
         return f.read().strip()
 
 
-def _api_headers(token):
-    return {
+def _api_headers(token, client_headers=None):
+    h = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {token}",
         "anthropic-version": "2023-06-01",
         "anthropic-beta": "oauth-2025-04-20",
     }
+    if client_headers:
+        cb = client_headers.get("anthropic-beta", "")
+        if cb:
+            existing = set(h["anthropic-beta"].split(","))
+            for b in cb.split(","):
+                b = b.strip()
+                if b:
+                    existing.add(b)
+            h["anthropic-beta"] = ",".join(sorted(existing))
+        av = client_headers.get("anthropic-version")
+        if av:
+            h["anthropic-version"] = av
+    return h
 
 
 def _build_system(user_system):
@@ -57,28 +70,10 @@ def _build_system(user_system):
 
 
 def _build_body(req):
-    body = {
-        "model": req.get("model", "claude-haiku-5-5"),
-        "max_tokens": req.get("max_tokens", 4096),
-        "messages": req.get("messages", []),
-        "system": _build_system(req.get("system")),
-    }
-    if req.get("stream"):
-        body["stream"] = True
-    if "temperature" in req:
-        body["temperature"] = req["temperature"]
-    if "top_p" in req:
-        body["top_p"] = req["top_p"]
-    if "top_k" in req:
-        body["top_k"] = req["top_k"]
-    if "stop_sequences" in req:
-        body["stop_sequences"] = req["stop_sequences"]
-    if "tools" in req:
-        body["tools"] = req["tools"]
-    if "tool_choice" in req:
-        body["tool_choice"] = req["tool_choice"]
-    if "metadata" in req:
-        body["metadata"] = req["metadata"]
+    body = dict(req)
+    body["model"] = req.get("model", "claude-haiku-5-5")
+    body["max_tokens"] = req.get("max_tokens", 4096)
+    body["system"] = _build_system(req.get("system"))
     return body
 
 
@@ -104,6 +99,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in ("/v1/messages", "/messages"):
             return self._handle_messages()
+        if path in ("/v1/messages/count_tokens", "/messages/count_tokens"):
+            return self._handle_count_tokens()
         self._json_response(404, {
             "type": "error",
             "error": {"type": "not_found_error", "message": f"Unknown path: {path}"}
@@ -136,16 +133,49 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         body = _build_body(req)
         is_stream = req.get("stream", False)
+        client_hdrs = {k.lower(): v for k, v in self.headers.items()}
+        qs = self.path.split("?", 1)[1] if "?" in self.path else ""
+        api_url = API_URL + ("?" + qs if qs else "")
 
         if is_stream:
-            self._handle_stream(body, token)
+            self._handle_stream(body, token, client_hdrs, api_url)
         else:
-            self._handle_sync(body, token)
+            self._handle_sync(body, token, client_hdrs, api_url)
 
-    def _handle_sync(self, body, token):
+    def _handle_count_tokens(self):
+        try:
+            raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            req = json.loads(raw)
+            token = _read_token()
+        except Exception as e:
+            return self._json_response(400, {
+                "type": "error",
+                "error": {"type": "invalid_request_error", "message": str(e)}
+            })
+        body = dict(req)
+        body["system"] = _build_system(req.get("system"))
+        client_hdrs = {k.lower(): v for k, v in self.headers.items()}
+        headers = _api_headers(token, client_hdrs)
         data = json.dumps(body).encode()
-        headers = _api_headers(token)
-        api_req = urllib.request.Request(API_URL, data=data, headers=headers, method="POST")
+        ct_url = "https://api.anthropic.com/v1/messages/count_tokens"
+        api_req = urllib.request.Request(ct_url, data=data, headers=headers, method="POST")
+        try:
+            resp = _opener.open(api_req, timeout=30)
+            self._json_response(200, json.loads(resp.read().decode()))
+        except urllib.error.HTTPError as e:
+            err = e.read().decode()
+            try:
+                self._json_response(e.code, json.loads(err))
+            except Exception:
+                self._json_response(e.code, {"type": "error", "error": {"type": "api_error", "message": err[:500]}})
+        except Exception as e:
+            self._json_response(500, {"type": "error", "error": {"type": "api_error", "message": str(e)}})
+
+    def _handle_sync(self, body, token, client_hdrs=None, api_url=None):
+        data = json.dumps(body).encode()
+        headers = _api_headers(token, client_hdrs)
+        url = api_url or API_URL
+        api_req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
             resp = _opener.open(api_req, timeout=300)
             resp_body = resp.read().decode()
@@ -167,10 +197,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "error": {"type": "api_error", "message": str(e)}
             })
 
-    def _handle_stream(self, body, token):
+    def _handle_stream(self, body, token, client_hdrs=None, api_url=None):
         data = json.dumps(body).encode()
-        headers = _api_headers(token)
-        api_req = urllib.request.Request(API_URL, data=data, headers=headers, method="POST")
+        headers = _api_headers(token, client_hdrs)
+        url = api_url or API_URL
+        api_req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
             resp = _opener.open(api_req, timeout=300)
             self.send_response(200)
