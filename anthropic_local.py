@@ -150,25 +150,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         })
 
     def _handle_usage(self):
-        refresh = "refresh" in self.path
-        if refresh and os.path.isfile(LIMITS_SH):
-            try:
-                subprocess.run(["bash", LIMITS_SH], timeout=90, capture_output=True)
-            except Exception:
-                pass
+        if os.path.isfile(LIMITS_SH):
+            subprocess.Popen(["bash", LIMITS_SH], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             with open(LIMITS_JSON) as f:
                 data = json.load(f)
         except (OSError, ValueError):
-            return self._json_response(503, {
-                "type": "error",
-                "error": {"type": "api_error", "message": "Usage data not available yet"}
-            })
+            data = {}
         result = {
             "type": "usage",
             "session_limit": data.get("session", {}),
             "weekly_limit": data.get("week", {}),
             "cached_at": data.get("at", ""),
+            "refreshing": True,
+            "hint": "Data refresh triggered. Fresh data available in ~20 seconds on next request.",
             "relay": _account_info(),
         }
         self._json_response(200, result)
