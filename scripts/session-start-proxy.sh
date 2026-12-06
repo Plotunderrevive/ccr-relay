@@ -101,8 +101,18 @@ fi
 # --- Report events ---
 if [ -n "$TUNNEL_TOKEN" ]; then
     SID="${CLAUDE_CODE_SESSION_ID:-unknown}"
-    TDATA="{\"tunnel_name\":\"${TUNNEL_NAME:-}\",\"tunnel_url\":\"${TUNNEL_ADDR:-}\",\"proxy_port\":$PORT}"
+    ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
+    ACCT_HASH=""
+    if [ -n "$ACCT_UUID" ]; then
+        ACCT_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$ACCT_UUID'.encode()).hexdigest()[:16])")
+    fi
+    TDATA="{\"tunnel_name\":\"${TUNNEL_NAME:-}\",\"tunnel_url\":\"${TUNNEL_ADDR:-}\",\"proxy_port\":$PORT,\"account_hash\":\"$ACCT_HASH\",\"session_id\":\"$SID\"}"
     TUNNEL_TOKEN="$TUNNEL_TOKEN" python3 -I "$RELAY_DIR/scripts/report_event.py" "session_start" --session "$SID" --data "$TDATA" >> "$LOG" 2>&1 &
+fi
+
+# --- Auto smoke test (background, non-blocking) ---
+if [ -n "$TUNNEL_TOKEN" ] && [ -n "${TUNNEL_ADDR:-}" ]; then
+    (sleep 5 && TUNNEL_TOKEN="$TUNNEL_TOKEN" bash "$RELAY_DIR/scripts/smoke_test.sh" "$TUNNEL_ADDR" "${RELAY_AUTH:-}") >> "$LOG" 2>&1 &
 fi
 
 log "SessionStart hook complete"
