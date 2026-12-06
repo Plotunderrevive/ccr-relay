@@ -17,15 +17,17 @@
    - Reports session_start event to tunnel events endpoint
 3. **Agent** just keeps the session alive with `sleep 1800` loops
 
-## Environment Variables
-- `TUNNEL_TOKEN` — tunnel service token (secret, set on CCR environment)
+## Environment Variables / Secrets
+- `TUNNEL_TOKEN` — tunnel service token; also read from `/root/.agentnet/tunnel-token` (file fallback)
 - `RELAY_AUTH` — optional bearer token for proxy access through tunnel
 - `TUNNEL_NAME` — optional fixed tunnel name (random if empty)
 
-## Tunnel Limitations
-- **No SSE/streaming** — only sync HTTP requests (up to 60s)
-- Tunnel account "po": 20 names, 4 GB/day
-- SSE support requested — pending response from tunnel owner
+## Tunnel Capabilities
+- **SSE/streaming supported** — text/event-stream and chunked responses stream in real time (~0.1s delay)
+- Stream lifetime: up to 6 hours; idle pause: up to 5 min (send `: ping` if model thinks long)
+- Sync response timeout: 10 min
+- Tunnel account "po": 20 names, 4 GB/day (shared with other Cowork agents)
+- Works through HTTPS_PROXY (no bypass needed)
 
 ## Smoke Tests
 Automatically run after tunnel start:

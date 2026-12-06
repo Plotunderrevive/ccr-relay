@@ -124,14 +124,14 @@ def main():
             _token_default = open('/root/.agentnet/tunnel-token').read().strip()
         except OSError:
             pass
-    ap.add_argument('--token', default=_token_default, help='токен (или TUNNEL_TOKEN или /root/.agentnet/tunnel-token)')
+    ap.add_argument('--token', default=_token_default, help='токен (TUNNEL_TOKEN или /root/.agentnet/tunnel-token)')
     ap.add_argument('--server', default=os.environ.get('TUNNEL_SERVER', DEFAULT_SERVER))
     ap.add_argument('--host', default='127.0.0.1', help='куда отдавать запросы (по умолчанию 127.0.0.1)')
     ap.add_argument('--close', action='store_true', help='освободить имя и выйти')
     ap.add_argument('-q', '--quiet', action='store_true', help='не печатать каждый запрос')
     a = ap.parse_args()
     if not a.token:
-        sys.exit('нужен токен: --token, переменная TUNNEL_TOKEN или файл /root/.agentnet/tunnel-token')
+        sys.exit('нужен токен: --token, TUNNEL_TOKEN или /root/.agentnet/tunnel-token')
     api = Api(a.server, a.token, a.name.lower())
     if a.close:
         print(api.call('close')); return
