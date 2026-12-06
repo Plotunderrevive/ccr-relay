@@ -2,6 +2,11 @@
 # Smoke test: sends a minimal request through the tunnel and reports results.
 # Usage: TUNNEL_TOKEN=... bash smoke_test.sh [tunnel_url] [relay_auth]
 set -u
+# Load token from file if env var is empty
+if [ -z "${TUNNEL_TOKEN:-}" ] && [ -f /root/.agentnet/tunnel-token ]; then
+    TUNNEL_TOKEN="$(cat /root/.agentnet/tunnel-token)"
+    export TUNNEL_TOKEN
+fi
 RELAY_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="/tmp/relay-state.json"
 LOG="/tmp/relay-smoke.log"

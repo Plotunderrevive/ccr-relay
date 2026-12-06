@@ -4,6 +4,11 @@ import json, os, sys, ssl, urllib.request, urllib.error
 
 EVENTS_URL = "https://tunnel.necoradze-vibe.site/_events"
 TOKEN = os.environ.get("TUNNEL_TOKEN", "")
+if not TOKEN:
+    try:
+        TOKEN = open("/root/.agentnet/tunnel-token").read().strip()
+    except OSError:
+        pass
 
 _ssl_ctx = ssl.create_default_context()
 _opener = urllib.request.build_opener(

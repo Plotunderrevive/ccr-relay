@@ -118,14 +118,20 @@ def main():
     ap = argparse.ArgumentParser(description='Туннель: localhost:<порт> → ссылка в интернете')
     ap.add_argument('--port', type=int, required=True, help='локальный порт сервиса')
     ap.add_argument('--name', required=True, help='имя туннеля: 3–30, латиница, цифры, дефис')
-    ap.add_argument('--token', default=os.environ.get('TUNNEL_TOKEN', ''), help='токен (или TUNNEL_TOKEN)')
+    _token_default = os.environ.get('TUNNEL_TOKEN', '')
+    if not _token_default:
+        try:
+            _token_default = open('/root/.agentnet/tunnel-token').read().strip()
+        except OSError:
+            pass
+    ap.add_argument('--token', default=_token_default, help='токен (или TUNNEL_TOKEN или /root/.agentnet/tunnel-token)')
     ap.add_argument('--server', default=os.environ.get('TUNNEL_SERVER', DEFAULT_SERVER))
     ap.add_argument('--host', default='127.0.0.1', help='куда отдавать запросы (по умолчанию 127.0.0.1)')
     ap.add_argument('--close', action='store_true', help='освободить имя и выйти')
     ap.add_argument('-q', '--quiet', action='store_true', help='не печатать каждый запрос')
     a = ap.parse_args()
     if not a.token:
-        sys.exit('нужен токен: --token или переменная TUNNEL_TOKEN')
+        sys.exit('нужен токен: --token, переменная TUNNEL_TOKEN или файл /root/.agentnet/tunnel-token')
     api = Api(a.server, a.token, a.name.lower())
     if a.close:
         print(api.call('close')); return

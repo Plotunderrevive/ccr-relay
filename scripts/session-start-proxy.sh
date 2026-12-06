@@ -49,6 +49,10 @@ fi
 
 # --- Tunnel ---
 TUNNEL_TOKEN="${TUNNEL_TOKEN:-}"
+# Fall back to file-based token (written by ccr-cowork-agent env-setup)
+if [ -z "$TUNNEL_TOKEN" ] && [ -f /root/.agentnet/tunnel-token ]; then
+    TUNNEL_TOKEN="$(cat /root/.agentnet/tunnel-token)"
+fi
 TUNNEL_PY="$RELAY_DIR/scripts/tunnel.py"
 TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
 

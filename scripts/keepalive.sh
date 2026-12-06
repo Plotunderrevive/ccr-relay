@@ -11,6 +11,12 @@ log() { echo "$(date +%H:%M:%S) $*" >> "$LOG"; }
 
 log "Keepalive loop started (PID $$)"
 
+# Load token from file if env var is empty
+if [ -z "${TUNNEL_TOKEN:-}" ] && [ -f /root/.agentnet/tunnel-token ]; then
+    TUNNEL_TOKEN="$(cat /root/.agentnet/tunnel-token)"
+    export TUNNEL_TOKEN
+fi
+
 while true; do
     sleep 1500  # 25 min
 
