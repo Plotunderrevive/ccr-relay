@@ -98,6 +98,13 @@ else
     log "TUNNEL_TOKEN not set, skipping tunnel"
 fi
 
+# --- Report events ---
+if [ -n "$TUNNEL_TOKEN" ]; then
+    SID="${CLAUDE_CODE_SESSION_ID:-unknown}"
+    TDATA="{\"tunnel_name\":\"${TUNNEL_NAME:-}\",\"tunnel_url\":\"${TUNNEL_ADDR:-}\",\"proxy_port\":$PORT}"
+    TUNNEL_TOKEN="$TUNNEL_TOKEN" python3 -I "$RELAY_DIR/scripts/report_event.py" "session_start" --session "$SID" --data "$TDATA" >> "$LOG" 2>&1 &
+fi
+
 log "SessionStart hook complete"
 echo '{"hookResponse":{}}'
 exit 0
