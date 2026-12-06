@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Клиент туннеля: показать свой localhost:<порт> по ссылке через сервер туннелей (t-1919).
+
+Нужен только исходящий HTTPS — входящие подключения не нужны. Python 3.8+, без зависимостей.
+Уважает HTTPS_PROXY / https_proxy из окружения (как песочница коворка).
+
+    curl -fsS https://tunnel.necoradze-vibe.site/_t/client.py -o tunnel.py
+    TUNNEL_TOKEN=<токен> python3 tunnel.py --port 8080 --name my-demo
+
+Печатает адрес вида https://tunnel.necoradze-vibe.site/t/my-demo/ (и https://my-demo.tunnel.necoradze-vibe.site/,
+если на сервере заведён поддомен). Держит длинные запросы /_t/poll, каждый пришедший запрос отдаёт на
+http://127.0.0.1:<порт> и отправляет ответ /_t/reply. Обрыв — переподключается сам, адрес тот же.
+Закрыть: Ctrl+C (освобождает имя) или --close.
+"""
+import argparse, base64, http.client, json, os, sys, threading, time, urllib.error, urllib.request
+
+DEFAULT_SERVER = 'https://tunnel.necoradze-vibe.site'
+UA = 'tunnel-client/1'
+
+
+def say(*a):
+    print(time.strftime('[%H:%M:%S]'), *a, flush=True)
+
+
+class Api:
+    def __init__(self, server, token, name):
+        self.server = server.rstrip('/'); self.token = token; self.name = name; self.session = ''
+
+    def call(self, ep, body=None, timeout=40, headers=None):
+        url = f'{self.server}/_t/{ep}?name={self.name}' + (f'&s={self.session}' if self.session else '')
+        data = json.dumps(body).encode() if body is not None else (b'' if ep != 'poll' else None)
+        req = urllib.request.Request(url, data=data, method='GET' if data is None else 'POST')
+        req.add_header('Authorization', 'Bearer ' + self.token)
+        req.add_header('User-Agent', UA)
+        req.add_header('Content-Type', 'application/json')
+        if self.session:
+            req.add_header('X-Session', self.session)
+        for k, v in (headers or {}).items():
+            req.add_header(k, v)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, json.loads(r.read() or b'{}')
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b'{}')
+            except Exception:
+                return e.code, {'error': str(e)}
+
+
+def local(port, item, host):
+    body = base64.b64decode(item.get('body') or '')
+    c = http.client.HTTPConnection(host, port, timeout=55)
+    hdrs = {}
+    for k, v in item.get('headers', []):
+        hdrs[k] = v
+    hdrs['Host'] = f'{host}:{port}'
+    try:
+        c.request(item['method'], item['path'] or '/', body=body or None, headers=hdrs)
+        r = c.getresponse()
+        rb = r.read()
+        return {'id': item['id'], 'status': r.status, 'headers': r.getheaders(),
+                'body': base64.b64encode(rb).decode()}
+    except Exception as e:
+        msg = f'Туннель работает, но локальный сервис на порту {port} не отвечает: {e}'.encode()
+        return {'id': item['id'], 'status': 502, 'headers': [('Content-Type', 'text/plain; charset=utf-8')],
+                'body': base64.b64encode(msg).decode()}
+    finally:
+        c.close()
+
+
+def handle(api, port, item, host, verbose):
+    resp = local(port, item, host)
+    if verbose:
+        say(item['method'], item['path'][:100], '→', resp['status'])
+    for _ in range(3):
+        try:
+            api.call('reply', resp, timeout=60)
+            return
+        except Exception as e:
+            say('не отправил ответ, повторяю:', e); time.sleep(1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Туннель: localhost:<порт> → ссылка в интернете')
+    ap.add_argument('--port', type=int, required=True, help='локальный порт сервиса')
+    ap.add_argument('--name', required=True, help='имя туннеля: 3–30, латиница, цифры, дефис')
+    ap.add_argument('--token', default=os.environ.get('TUNNEL_TOKEN', ''), help='токен (или TUNNEL_TOKEN)')
+    ap.add_argument('--server', default=os.environ.get('TUNNEL_SERVER', DEFAULT_SERVER))
+    ap.add_argument('--host', default='127.0.0.1', help='куда отдавать запросы (по умолчанию 127.0.0.1)')
+    ap.add_argument('--close', action='store_true', help='освободить имя и выйти')
+    ap.add_argument('-q', '--quiet', action='store_true', help='не печатать каждый запрос')
+    a = ap.parse_args()
+    if not a.token:
+        sys.exit('нужен токен: --token или переменная TUNNEL_TOKEN')
+    api = Api(a.server, a.token, a.name.lower())
+    if a.close:
+        print(api.call('close')); return
+    backoff = 1; opened = False
+    try:
+        while True:
+            try:
+                if not opened:
+                    st, d = api.call('open', {})
+                    if st in (401, 409, 400):
+                        sys.exit(f'сервер отказал ({st}): {d.get("error")}')
+                    if st != 200:
+                        raise RuntimeError(f'open {st}: {d}')
+                    opened = True; backoff = 1; api.session = d.get('session', '')
+                    say('туннель поднят:', d['urls']['path'])
+                    say('   (или свой поддомен:', d['urls']['subdomain'] + ')')
+                    say(f'   запросы идут на http://{a.host}:{a.port}; закрыть — Ctrl+C')
+                st, d = api.call('poll', timeout=45, headers={'X-Wait': '25'})
+                if st == 401:
+                    sys.exit('токен отозван или недействителен — туннель закрыт')
+                if st == 409:
+                    sys.exit('имя перехватил другой клиент с тем же именем (последний запущенный забирает имя) — этот выходит')
+                if st in (404, 410):
+                    opened = False; continue
+                if st != 200:
+                    raise RuntimeError(f'poll {st}: {d}')
+                backoff = 1
+                for item in d.get('requests', []):
+                    threading.Thread(target=handle, args=(api, a.port, item, a.host, not a.quiet), daemon=True).start()
+            except SystemExit:
+                raise
+            except Exception as e:
+                say(f'связь потеряна ({e}); переподключаюсь через {backoff} с')
+                time.sleep(backoff); backoff = min(backoff * 2, 15); opened = False
+    except KeyboardInterrupt:
+        try:
+            api.call('close', timeout=10); say('туннель закрыт, имя освобождено')
+        except Exception:
+            pass
+
+
+if __name__ == '__main__':
+    main()

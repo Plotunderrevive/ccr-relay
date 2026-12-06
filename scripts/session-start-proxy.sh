@@ -40,6 +40,36 @@ else
     log "Proxy already running on :$PORT"
 fi
 
+# --- Tunnel ---
+TUNNEL_TOKEN="${TUNNEL_TOKEN:-}"
+TUNNEL_NAME="${TUNNEL_NAME:-}"
+TUNNEL_PY="$RELAY_DIR/scripts/tunnel.py"
+TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
+
+if [ -n "$TUNNEL_TOKEN" ] && [ -n "$TUNNEL_NAME" ]; then
+    if ! pgrep -f "tunnel.py.*--name $TUNNEL_NAME" >/dev/null 2>&1; then
+        if [ ! -f "$TUNNEL_PY" ]; then
+            log "Downloading tunnel client"
+            curl -fsS "$TUNNEL_URL" -o "$TUNNEL_PY" 2>>"$LOG" || log "ERROR: tunnel download failed"
+        fi
+        if [ -f "$TUNNEL_PY" ]; then
+            log "Starting tunnel: $TUNNEL_NAME -> :$PORT"
+            cd "$RELAY_DIR"
+            TUNNEL_TOKEN="$TUNNEL_TOKEN" nohup python3 "$TUNNEL_PY" --port "$PORT" --name "$TUNNEL_NAME" > /tmp/relay-tunnel.log 2>&1 &
+            sleep 3
+            if pgrep -f "tunnel.py.*--name $TUNNEL_NAME" >/dev/null 2>&1; then
+                log "Tunnel started: https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site/"
+            else
+                log "ERROR: Tunnel failed to start"
+            fi
+        fi
+    else
+        log "Tunnel already running: $TUNNEL_NAME"
+    fi
+else
+    log "TUNNEL_TOKEN or TUNNEL_NAME not set, skipping tunnel"
+fi
+
 log "SessionStart hook complete"
 echo '{"hookResponse":{}}'
 exit 0
