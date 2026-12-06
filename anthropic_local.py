@@ -25,6 +25,7 @@ PORT = int(os.environ.get("ANTHROPIC_LOCAL_PORT", "8080"))
 BIND = "127.0.0.1"
 API_URL = "https://api.anthropic.com/v1/messages"
 TOKEN_PATH = "/home/claude/.claude/remote/.oauth_token"
+RELAY_AUTH = os.environ.get("RELAY_AUTH", "")
 
 AGENT_SYSTEM_BLOCK = {
     "type": "text",
@@ -95,7 +96,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "method": "POST",
         })
 
+    def _check_auth(self):
+        if not RELAY_AUTH:
+            return True
+        auth = self.headers.get("x-relay-auth", "") or self.headers.get("authorization", "")
+        token = auth.replace("Bearer ", "").strip()
+        if token == RELAY_AUTH:
+            return True
+        self._json_response(401, {
+            "type": "error",
+            "error": {"type": "authentication_error", "message": "Invalid or missing relay auth token"}
+        })
+        return False
+
     def do_POST(self):
+        if not self._check_auth():
+            return
         path = self.path.split("?")[0]
         if path in ("/v1/messages", "/messages"):
             return self._handle_messages()

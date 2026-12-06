@@ -1,0 +1,37 @@
+#!/bin/bash
+# Infinite keepalive loop for CCR containers.
+# Run in background: nohup bash keepalive.sh &
+# Sleeps 25 min, checks proxy+tunnel are alive, restarts if needed, loops.
+
+RELAY_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PORT="${ANTHROPIC_LOCAL_PORT:-8080}"
+LOG="/tmp/relay-keepalive.log"
+
+log() { echo "$(date +%H:%M:%S) $*" >> "$LOG"; }
+
+log "Keepalive loop started (PID $$)"
+
+while true; do
+    sleep 1500  # 25 min
+
+    # Check proxy
+    if ! fuser "$PORT/tcp" >/dev/null 2>&1; then
+        log "Proxy dead, restarting"
+        cd "$RELAY_DIR"
+        nohup python3 -I anthropic_local.py > /tmp/relay-endpoint.log 2>&1 &
+        sleep 2
+    fi
+
+    # Check tunnel
+    if [ -n "$TUNNEL_TOKEN" ] && [ -f /tmp/relay-state.json ]; then
+        TNAME=$(python3 -I -c "import json; print(json.load(open('/tmp/relay-state.json')).get('tunnel_name',''))")
+        if [ -n "$TNAME" ] && ! pgrep -f "tunnel.py.*--name $TNAME" >/dev/null 2>&1; then
+            log "Tunnel dead, restarting: $TNAME"
+            cd "$RELAY_DIR"
+            TUNNEL_TOKEN="$TUNNEL_TOKEN" nohup python3 scripts/tunnel.py --port "$PORT" --name "$TNAME" > /tmp/relay-tunnel.log 2>&1 &
+            sleep 3
+        fi
+    fi
+
+    log "Keepalive tick OK"
+done

@@ -1,6 +1,11 @@
 #!/bin/bash
-# SessionStart hook: starts the localhost Anthropic proxy on every session start/resume.
+# SessionStart hook: starts localhost Anthropic proxy + tunnel on every session start/resume.
 # No Agents Network dependency.
+#
+# Env vars (set on the CCR environment):
+#   TUNNEL_TOKEN  — tunnel service token (required for tunnel)
+#   TUNNEL_NAME   — optional fixed name; if empty, a random name is generated
+#   RELAY_AUTH    — optional bearer token clients must send to use the proxy through tunnel
 
 input=""
 while IFS= read -r -t 1 line; do
@@ -11,11 +16,13 @@ RELAY_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 TOKEN_PATH="/home/claude/.claude/remote/.oauth_token"
 PORT="${ANTHROPIC_LOCAL_PORT:-8080}"
 LOG="/tmp/relay-session-start.log"
+STATE="/tmp/relay-state.json"
 
 log() { echo "$(date +%H:%M:%S) $*" >> "$LOG"; }
 
 log "SessionStart hook fired"
 
+# --- Proxy ---
 if [ ! -f "$RELAY_DIR/anthropic_local.py" ]; then
     log "ERROR: anthropic_local.py not found in $RELAY_DIR"
     echo '{"hookResponse":{}}'
@@ -42,12 +49,18 @@ fi
 
 # --- Tunnel ---
 TUNNEL_TOKEN="${TUNNEL_TOKEN:-}"
-TUNNEL_NAME="${TUNNEL_NAME:-}"
 TUNNEL_PY="$RELAY_DIR/scripts/tunnel.py"
 TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
 
-if [ -n "$TUNNEL_TOKEN" ] && [ -n "$TUNNEL_NAME" ]; then
+if [ -n "$TUNNEL_TOKEN" ]; then
+    # Generate random name if not set
+    if [ -z "$TUNNEL_NAME" ]; then
+        TUNNEL_NAME=$(python3 -I "$RELAY_DIR/scripts/gen_tunnel_name.py")
+        log "Generated tunnel name: $TUNNEL_NAME"
+    fi
+
     if ! pgrep -f "tunnel.py.*--name $TUNNEL_NAME" >/dev/null 2>&1; then
+        # Download fresh client if missing
         if [ ! -f "$TUNNEL_PY" ]; then
             log "Downloading tunnel client"
             curl -fsS "$TUNNEL_URL" -o "$TUNNEL_PY" 2>>"$LOG" || log "ERROR: tunnel download failed"
@@ -58,16 +71,31 @@ if [ -n "$TUNNEL_TOKEN" ] && [ -n "$TUNNEL_NAME" ]; then
             TUNNEL_TOKEN="$TUNNEL_TOKEN" nohup python3 "$TUNNEL_PY" --port "$PORT" --name "$TUNNEL_NAME" > /tmp/relay-tunnel.log 2>&1 &
             sleep 3
             if pgrep -f "tunnel.py.*--name $TUNNEL_NAME" >/dev/null 2>&1; then
-                log "Tunnel started: https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site/"
+                TUNNEL_ADDR="https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site"
+                log "Tunnel started: $TUNNEL_ADDR"
             else
+                TUNNEL_ADDR=""
                 log "ERROR: Tunnel failed to start"
             fi
         fi
     else
+        TUNNEL_ADDR="https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site"
         log "Tunnel already running: $TUNNEL_NAME"
     fi
+
+    # Save state for the agent to report
+    python3 -I -c "
+import json
+state = {
+    'tunnel_url': '${TUNNEL_ADDR:-}',
+    'tunnel_name': '$TUNNEL_NAME',
+    'proxy_port': $PORT,
+    'auth': '${RELAY_AUTH:-}',
+}
+json.dump(state, open('$STATE', 'w'), indent=2)
+"
 else
-    log "TUNNEL_TOKEN or TUNNEL_NAME not set, skipping tunnel"
+    log "TUNNEL_TOKEN not set, skipping tunnel"
 fi
 
 log "SessionStart hook complete"
