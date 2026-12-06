@@ -47,37 +47,71 @@ class Api:
                 return e.code, {'error': str(e)}
 
 
-def local(port, item, host):
-    body = base64.b64decode(item.get('body') or '')
-    c = http.client.HTTPConnection(host, port, timeout=55)
-    hdrs = {}
-    for k, v in item.get('headers', []):
-        hdrs[k] = v
-    hdrs['Host'] = f'{host}:{port}'
-    try:
-        c.request(item['method'], item['path'] or '/', body=body or None, headers=hdrs)
-        r = c.getresponse()
-        rb = r.read()
-        return {'id': item['id'], 'status': r.status, 'headers': r.getheaders(),
-                'body': base64.b64encode(rb).decode()}
-    except Exception as e:
-        msg = f'Туннель работает, но локальный сервис на порту {port} не отвечает: {e}'.encode()
-        return {'id': item['id'], 'status': 502, 'headers': [('Content-Type', 'text/plain; charset=utf-8')],
-                'body': base64.b64encode(msg).decode()}
-    finally:
-        c.close()
+def is_stream(r):
+    """Ответ отдаём потоком, если он не знает своей длины заранее: SSE, chunked без Content-Length."""
+    ct = (r.getheader('Content-Type') or '').lower()
+    if ct.startswith('text/event-stream'):
+        return True
+    return r.getheader('Content-Length') is None and 'chunked' in (r.getheader('Transfer-Encoding') or '').lower()
+
+
+def fail(item, port, e):
+    msg = f'Туннель работает, но локальный сервис на порту {port} не отвечает: {e}'.encode()
+    return {'id': item['id'], 'status': 502, 'headers': [('Content-Type', 'text/plain; charset=utf-8')],
+            'body': base64.b64encode(msg).decode()}
+
+
+def send(api, resp):
+    for _ in range(3):
+        try:
+            return api.call('reply', resp, timeout=60)
+        except Exception as e:
+            say('не отправил ответ, повторяю:', e); time.sleep(1)
+    return None, {}
 
 
 def handle(api, port, item, host, verbose):
-    resp = local(port, item, host)
-    if verbose:
-        say(item['method'], item['path'][:100], '→', resp['status'])
-    for _ in range(3):
+    body = base64.b64decode(item.get('body') or '')
+    c = http.client.HTTPConnection(host, port, timeout=600)
+    hdrs = {k: v for k, v in item.get('headers', [])}
+    hdrs['Host'] = f'{host}:{port}'
+    try:
         try:
-            api.call('reply', resp, timeout=60)
-            return
+            c.request(item['method'], item['path'] or '/', body=body or None, headers=hdrs)
+            r = c.getresponse()
         except Exception as e:
-            say('не отправил ответ, повторяю:', e); time.sleep(1)
+            return send(api, fail(item, port, e))
+        if verbose:
+            say(item['method'], item['path'][:100], '→', r.status, '(поток)' if is_stream(r) else '')
+        if not is_stream(r):
+            try:
+                rb = r.read()
+            except Exception as e:
+                return send(api, fail(item, port, e))
+            return send(api, {'id': item['id'], 'status': r.status, 'headers': r.getheaders(),
+                              'body': base64.b64encode(rb).decode()})
+        # поток: заголовки сразу, дальше куски по мере появления; пока шлём кусок, следующий копится в сокете
+        st, d = send(api, {'id': item['id'], 'status': r.status, 'headers': r.getheaders(), 'body': '', 'stream': True})
+        if st != 200 or not d.get('ok'):
+            return
+        seq = 0
+        while True:
+            try:
+                data = r.read1(65536)
+            except Exception:
+                data = b''
+            seq += 1
+            for _ in range(3):
+                try:
+                    st, d = api.call('chunk', {'id': item['id'], 'seq': seq, 'body': base64.b64encode(data).decode(),
+                                               'end': not data}, timeout=60)
+                    break
+                except Exception as e:
+                    st, d = 0, {}; say('кусок потока не ушёл, повторяю:', e); time.sleep(1)
+            if not data or st != 200 or d.get('stop'):
+                return
+    finally:
+        c.close()
 
 
 def main():
