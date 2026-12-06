@@ -28,6 +28,23 @@ TOKEN_PATH = "/home/claude/.claude/remote/.oauth_token"
 RELAY_AUTH = os.environ.get("RELAY_AUTH", "")
 LIMITS_JSON = "/root/.agentnet/limits.json"
 LIMITS_SH = "/root/ccr-cowork-agent/scripts/limits.sh"
+RELAY_STATE = "/tmp/relay-state.json"
+
+
+def _account_info():
+    import hashlib
+    acct = os.environ.get("CLAUDE_CODE_ACCOUNT_UUID", "")
+    sess = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    info = {"session_id": sess}
+    if acct:
+        info["account_hash"] = hashlib.sha256(acct.encode()).hexdigest()[:16]
+    try:
+        with open(RELAY_STATE) as f:
+            st = json.load(f)
+        info["tunnel_name"] = st.get("tunnel_name", "")
+    except (OSError, ValueError):
+        pass
+    return info
 
 AGENT_SYSTEM_BLOCK = {
     "type": "text",
@@ -101,6 +118,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "version": "2.0-direct-api",
             "endpoint": f"http://{BIND}:{PORT}/v1/messages",
             "method": "POST",
+            "relay": _account_info(),
         })
 
     def _check_auth(self):
@@ -151,6 +169,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "session_limit": data.get("session", {}),
             "weekly_limit": data.get("week", {}),
             "cached_at": data.get("at", ""),
+            "relay": _account_info(),
         }
         self._json_response(200, result)
 
