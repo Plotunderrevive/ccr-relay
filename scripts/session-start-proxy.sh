@@ -22,6 +22,13 @@ log() { echo "$(date +%H:%M:%S) $*" >> "$LOG"; }
 
 log "SessionStart hook fired"
 
+# --- Auto-generate RELAY_AUTH if not set ---
+if [ -z "$RELAY_AUTH" ]; then
+    RELAY_AUTH=$(python3 -I -c "import secrets; print('ra_' + secrets.token_urlsafe(24))")
+    export RELAY_AUTH
+    log "Generated RELAY_AUTH: ${RELAY_AUTH}"
+fi
+
 # --- Proxy ---
 if [ ! -f "$RELAY_DIR/anthropic_local.py" ]; then
     log "ERROR: anthropic_local.py not found in $RELAY_DIR"
@@ -33,7 +40,7 @@ if ! fuser "$PORT/tcp" >/dev/null 2>&1; then
     if [ -f "$TOKEN_PATH" ]; then
         log "Starting proxy on :$PORT"
         cd "$RELAY_DIR"
-        nohup python3 -I anthropic_local.py > /tmp/relay-endpoint.log 2>&1 &
+        RELAY_AUTH="$RELAY_AUTH" nohup python3 -I anthropic_local.py > /tmp/relay-endpoint.log 2>&1 &
         sleep 2
         if fuser "$PORT/tcp" >/dev/null 2>&1; then
             log "Proxy started OK on :$PORT"
