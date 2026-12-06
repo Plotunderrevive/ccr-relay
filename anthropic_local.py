@@ -19,13 +19,15 @@ Security model (three-level):
   2. No hardcoded secrets — ENFORCED (token read from file, never stored in code)
   3. Programmatic handling with status-only output — THIS FILE
 """
-import http.server, json, sys, os, uuid, signal, ssl, urllib.request, urllib.error
+import http.server, json, sys, os, uuid, signal, ssl, urllib.request, urllib.error, subprocess, time
 
 PORT = int(os.environ.get("ANTHROPIC_LOCAL_PORT", "8080"))
 BIND = "127.0.0.1"
 API_URL = "https://api.anthropic.com/v1/messages"
 TOKEN_PATH = "/home/claude/.claude/remote/.oauth_token"
 RELAY_AUTH = os.environ.get("RELAY_AUTH", "")
+LIMITS_JSON = "/root/.agentnet/limits.json"
+LIMITS_SH = "/root/ccr-cowork-agent/scripts/limits.sh"
 
 AGENT_SYSTEM_BLOCK = {
     "type": "text",
@@ -89,6 +91,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):
+        if not self._check_auth():
+            return
+        path = self.path.split("?")[0]
+        if path in ("/v1/usage", "/usage"):
+            return self._handle_usage()
         self._json_response(200, {
             "status": "ok",
             "version": "2.0-direct-api",
@@ -117,10 +124,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._handle_messages()
         if path in ("/v1/messages/count_tokens", "/messages/count_tokens"):
             return self._handle_count_tokens()
+        if path in ("/v1/usage", "/usage"):
+            return self._handle_usage()
         self._json_response(404, {
             "type": "error",
             "error": {"type": "not_found_error", "message": f"Unknown path: {path}"}
         })
+
+    def _handle_usage(self):
+        refresh = "refresh" in self.path
+        if refresh and os.path.isfile(LIMITS_SH):
+            try:
+                subprocess.run(["bash", LIMITS_SH], timeout=90, capture_output=True)
+            except Exception:
+                pass
+        try:
+            with open(LIMITS_JSON) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return self._json_response(503, {
+                "type": "error",
+                "error": {"type": "api_error", "message": "Usage data not available yet"}
+            })
+        result = {
+            "type": "usage",
+            "session_limit": data.get("session", {}),
+            "weekly_limit": data.get("week", {}),
+            "cached_at": data.get("at", ""),
+        }
+        self._json_response(200, result)
 
     def _handle_messages(self):
         try:
