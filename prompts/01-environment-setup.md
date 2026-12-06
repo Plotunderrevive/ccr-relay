@@ -1,13 +1,13 @@
 # Prompt 1: Environment Setup
 
-First prompt for a new account. Creates the environment — does NOT switch to it.
+First prompt for a new account. Modifies the default environment.
 
 ---
 
-Create a personal cloud environment named "ccr-relay" with:
-- Unrestricted network access
-- Environment variable: TUNNEL_TOKEN = tt_1JgemBn2qcCIv-0MCSYX4K6GbbogKnXN
-- Setup script:
+Update my default cloud environment:
+- Set network access to unrestricted
+- Add environment variable: TUNNEL_TOKEN = tt_1JgemBn2qcCIv-0MCSYX4K6GbbogKnXN
+- Set the setup script to:
 ```
 #!/bin/bash
 set -e
@@ -17,4 +17,3 @@ git clone --depth 1 https://github.com/Plotunderrevive/ccr-cowork-agent /root/cc
 [ -f /home/user/ccr-relay/scripts/env-setup.sh ] && bash /home/user/ccr-relay/scripts/env-setup.sh
 echo "[setup] done"
 ```
-Do NOT switch this session to the new environment. Just create it.
