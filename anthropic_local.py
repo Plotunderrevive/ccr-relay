@@ -244,7 +244,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = api_url or API_URL
         api_req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
-            resp = _opener.open(api_req, timeout=300)
+            resp = _opener.open(api_req, timeout=600)
             resp_body = resp.read().decode()
             rj = json.loads(resp_body)
             self._json_response(200, rj)
@@ -269,18 +269,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         headers = _api_headers(token, client_hdrs)
         url = api_url or API_URL
         api_req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        resp = None
         try:
-            resp = _opener.open(api_req, timeout=300)
+            resp = _opener.open(api_req, timeout=600)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "close")
             self.end_headers()
 
-            for raw_line in resp:
-                self.wfile.write(raw_line)
-                if raw_line.strip() == b"":
-                    self.wfile.flush()
+            while True:
+                chunk = resp.read1(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
 
             self.close_connection = True
         except urllib.error.HTTPError as e:
@@ -294,7 +297,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "error": {"type": "api_error", "message": err[:500]}
                 })
         except BrokenPipeError:
-            pass
+            if resp:
+                resp.close()
         except Exception as e:
             try:
                 self._sse("error", {
