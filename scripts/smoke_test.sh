@@ -1,12 +1,16 @@
 #!/bin/bash
 # Smoke test: sends a minimal request through the tunnel and reports results.
-# Usage: TUNNEL_TOKEN=... bash smoke_test.sh [tunnel_url] [relay_auth]
+# Usage: TUNNEL_TOKEN=... bash smoke_test.sh [--quick] [tunnel_url] [relay_auth]
+# --quick: only test tunnel liveness (GET /), skip haiku and usage tests
 set -u
 # Load token from file if env var is empty
 if [ -z "${TUNNEL_TOKEN:-}" ] && [ -f /root/.agentnet/tunnel-token ]; then
     TUNNEL_TOKEN="$(cat /root/.agentnet/tunnel-token)"
     export TUNNEL_TOKEN
 fi
+QUICK=false
+if [ "${1:-}" = "--quick" ]; then QUICK=true; shift; fi
+
 RELAY_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="/tmp/relay-state.json"
 LOG="/tmp/relay-smoke.log"
@@ -39,23 +43,25 @@ else
     log "  FAIL: $RESP"; FAIL=$((FAIL+1)); RESULTS+=('{"test":"get_root","pass":false}')
 fi
 
-# Test 2: Haiku ping-pong
-log "Test 2: Haiku 5.5 sync request"
-BODY='{"model":"claude-haiku-5-5","max_tokens":50,"messages":[{"role":"user","content":"Reply with exactly: relay-ok"}]}'
-RESP=$(eval curl -s --max-time 30 "$AUTH_HDR" -X POST "$TURL/v1/messages" -H "'Content-Type: application/json'" -d "'$BODY'" 2>&1)
-if echo "$RESP" | python3 -I -c "import json,sys; d=json.load(sys.stdin); assert 'relay-ok' in d['content'][0]['text'].lower()" 2>/dev/null; then
-    log "  PASS: haiku responded relay-ok"; PASS=$((PASS+1)); RESULTS+=('{"test":"haiku_sync","pass":true}')
-else
-    log "  FAIL: $RESP"; FAIL=$((FAIL+1)); RESULTS+=("{\"test\":\"haiku_sync\",\"pass\":false,\"resp\":$(echo "$RESP" | head -c 200 | python3 -I -c 'import json,sys; print(json.dumps(sys.stdin.read()))' 2>/dev/null || echo '""')}")
-fi
+if [ "$QUICK" = false ]; then
+    # Test 2: Haiku ping-pong (skipped in --quick mode)
+    log "Test 2: Haiku 5.5 sync request"
+    BODY='{"model":"claude-haiku-5-5","max_tokens":50,"messages":[{"role":"user","content":"Reply with exactly: relay-ok"}]}'
+    RESP=$(eval curl -s --max-time 30 "$AUTH_HDR" -X POST "$TURL/v1/messages" -H "'Content-Type: application/json'" -d "'$BODY'" 2>&1)
+    if echo "$RESP" | python3 -I -c "import json,sys; d=json.load(sys.stdin); assert 'relay-ok' in d['content'][0]['text'].lower()" 2>/dev/null; then
+        log "  PASS: haiku responded relay-ok"; PASS=$((PASS+1)); RESULTS+=('{"test":"haiku_sync","pass":true}')
+    else
+        log "  FAIL: $RESP"; FAIL=$((FAIL+1)); RESULTS+=("{\"test\":\"haiku_sync\",\"pass\":false,\"resp\":$(echo "$RESP" | head -c 200 | python3 -I -c 'import json,sys; print(json.dumps(sys.stdin.read()))' 2>/dev/null || echo '""')}")
+    fi
 
-# Test 3: Usage endpoint
-log "Test 3: GET /usage"
-RESP=$(eval curl -s --max-time 15 "$AUTH_HDR" "$TURL/usage" 2>&1)
-if echo "$RESP" | python3 -I -c "import json,sys; d=json.load(sys.stdin); assert d['type']=='usage'" 2>/dev/null; then
-    log "  PASS: usage endpoint ok"; PASS=$((PASS+1)); RESULTS+=('{"test":"usage","pass":true}')
-else
-    log "  FAIL: $RESP"; FAIL=$((FAIL+1)); RESULTS+=('{"test":"usage","pass":false}')
+    # Test 3: Usage endpoint (skipped in --quick mode)
+    log "Test 3: GET /usage"
+    RESP=$(eval curl -s --max-time 15 "$AUTH_HDR" "$TURL/usage" 2>&1)
+    if echo "$RESP" | python3 -I -c "import json,sys; d=json.load(sys.stdin); assert d['type']=='usage'" 2>/dev/null; then
+        log "  PASS: usage endpoint ok"; PASS=$((PASS+1)); RESULTS+=('{"test":"usage","pass":true}')
+    else
+        log "  FAIL: $RESP"; FAIL=$((FAIL+1)); RESULTS+=('{"test":"usage","pass":false}')
+    fi
 fi
 
 log "Results: $PASS passed, $FAIL failed"

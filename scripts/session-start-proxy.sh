@@ -151,7 +151,7 @@ fi
 
 # --- Auto smoke test (background, non-blocking) ---
 if [ -n "${TUNNEL_ADDR:-}" ]; then
-    (sleep 5 && TUNNEL_TOKEN="${TUNNEL_TOKEN:-}" bash "$RELAY_DIR/scripts/smoke_test.sh" "$TUNNEL_ADDR" "${RELAY_AUTH:-}") >> "$LOG" 2>&1 &
+    (sleep 5 && TUNNEL_TOKEN="${TUNNEL_TOKEN:-}" bash "$RELAY_DIR/scripts/smoke_test.sh" --quick "$TUNNEL_ADDR" "${RELAY_AUTH:-}") >> "$LOG" 2>&1 &
 fi
 
 log "SessionStart hook complete"
