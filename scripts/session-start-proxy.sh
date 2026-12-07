@@ -70,6 +70,18 @@ if [ -n "$TUNNEL_TOKEN" ]; then
         log "Generated tunnel name: $TUNNEL_NAME"
     fi
 
+    # Compute hashes for tunnel registration
+    ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
+    SESS_ID="${CLAUDE_CODE_SESSION_ID:-}"
+    ACCT_HASH=""
+    SESS_HASH=""
+    if [ -n "$ACCT_UUID" ]; then
+        ACCT_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$ACCT_UUID'.encode()).hexdigest()[:16])")
+    fi
+    if [ -n "$SESS_ID" ]; then
+        SESS_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$SESS_ID'.encode()).hexdigest()[:16])")
+    fi
+
     if ! pgrep -f "tunnel.py.*--name $TUNNEL_NAME" >/dev/null 2>&1; then
         # Download fresh client if missing
         if [ ! -f "$TUNNEL_PY" ]; then
@@ -79,7 +91,9 @@ if [ -n "$TUNNEL_TOKEN" ]; then
         if [ -f "$TUNNEL_PY" ]; then
             log "Starting tunnel: $TUNNEL_NAME -> :$PORT"
             cd "$RELAY_DIR"
-            TUNNEL_TOKEN="$TUNNEL_TOKEN" nohup python3 "$TUNNEL_PY" --port "$PORT" --name "$TUNNEL_NAME" > /tmp/relay-tunnel.log 2>&1 &
+            TUNNEL_TOKEN="$TUNNEL_TOKEN" nohup python3 "$TUNNEL_PY" --port "$PORT" --name "$TUNNEL_NAME" \
+                --account-hash "$ACCT_HASH" --session-hash "$SESS_HASH" --relay-auth "$RELAY_AUTH" \
+                > /tmp/relay-tunnel.log 2>&1 &
             sleep 3
             if pgrep -f "tunnel.py.*--name $TUNNEL_NAME" >/dev/null 2>&1; then
                 TUNNEL_ADDR="https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site"

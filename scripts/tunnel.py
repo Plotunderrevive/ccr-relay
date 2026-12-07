@@ -128,6 +128,9 @@ def main():
     ap.add_argument('--server', default=os.environ.get('TUNNEL_SERVER', DEFAULT_SERVER))
     ap.add_argument('--host', default='127.0.0.1', help='куда отдавать запросы (по умолчанию 127.0.0.1)')
     ap.add_argument('--close', action='store_true', help='освободить имя и выйти')
+    ap.add_argument('--account-hash', default='', help='SHA-256[:16] хэш аккаунта')
+    ap.add_argument('--session-hash', default='', help='SHA-256[:16] хэш сессии')
+    ap.add_argument('--relay-auth', default='', help='ключ авторизации для прокси')
     ap.add_argument('-q', '--quiet', action='store_true', help='не печатать каждый запрос')
     a = ap.parse_args()
     if not a.token:
@@ -140,7 +143,11 @@ def main():
         while True:
             try:
                 if not opened:
-                    st, d = api.call('open', {})
+                    open_hdrs = {}
+                    if a.account_hash: open_hdrs['X-Account-Hash'] = a.account_hash
+                    if a.session_hash: open_hdrs['X-Session-Hash'] = a.session_hash
+                    if a.relay_auth: open_hdrs['X-Relay-Auth'] = a.relay_auth
+                    st, d = api.call('open', {}, headers=open_hdrs)
                     if st in (401, 409, 400):
                         sys.exit(f'сервер отказал ({st}): {d.get("error")}')
                     if st != 200:
