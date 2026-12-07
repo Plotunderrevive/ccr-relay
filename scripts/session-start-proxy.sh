@@ -64,33 +64,40 @@ TUNNEL_PY="$RELAY_DIR/scripts/tunnel.py"
 TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
 
 {
-    # Guard: if any tunnel.py is already running, skip — prevents duplicate tunnels
-    # when the hook fires more than once per session start
-    if pgrep -f "tunnel.py.*--port" >/dev/null 2>&1; then
-        log "Tunnel already running (duplicate hook invocation), skipping"
+    # Generate random name if not set
+    if [ -z "$TUNNEL_NAME" ]; then
+        TUNNEL_NAME=$(python3 -I "$RELAY_DIR/scripts/gen_tunnel_name.py")
+        log "Generated tunnel name: $TUNNEL_NAME"
+    fi
+
+    # Compute hashes for tunnel registration
+    ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
+    SESS_ID="${CLAUDE_CODE_SESSION_ID:-}"
+    ACCT_HASH=""
+    SESS_HASH=""
+    if [ -n "$ACCT_UUID" ]; then
+        ACCT_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$ACCT_UUID'.encode()).hexdigest()[:16])")
+    fi
+    if [ -n "$SESS_ID" ]; then
+        SESS_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$SESS_ID'.encode()).hexdigest()[:16])")
+    fi
+
+    if pgrep -f "tunnel.py.*--port $PORT" >/dev/null 2>&1; then
+        # Tunnel already running (possibly from another SessionStart hook invocation)
         if [ -f "$STATE" ]; then
             TUNNEL_NAME=$(python3 -I -c "import json; print(json.load(open('$STATE')).get('tunnel_name',''))")
-            TUNNEL_ADDR="https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site"
         fi
+        TUNNEL_ADDR="https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site"
+        log "Tunnel already running on :$PORT ($TUNNEL_NAME), skipping"
     else
-        # Generate random name if not set
-        if [ -z "$TUNNEL_NAME" ]; then
-            TUNNEL_NAME=$(python3 -I "$RELAY_DIR/scripts/gen_tunnel_name.py")
-            log "Generated tunnel name: $TUNNEL_NAME"
+        # Close any stale tunnel name from a previous session
+        if [ -f "$STATE" ]; then
+            OLD_TNAME=$(python3 -I -c "import json; print(json.load(open('$STATE')).get('tunnel_name',''))")
+            if [ -n "$OLD_TNAME" ] && [ -f "$TUNNEL_PY" ]; then
+                log "Closing stale tunnel: $OLD_TNAME"
+                TUNNEL_TOKEN="$TUNNEL_TOKEN" python3 "$TUNNEL_PY" --port "$PORT" --name "$OLD_TNAME" --close >> "$LOG" 2>&1 || true
+            fi
         fi
-
-        # Compute hashes for tunnel registration
-        ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
-        SESS_ID="${CLAUDE_CODE_SESSION_ID:-}"
-        ACCT_HASH=""
-        SESS_HASH=""
-        if [ -n "$ACCT_UUID" ]; then
-            ACCT_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$ACCT_UUID'.encode()).hexdigest()[:16])")
-        fi
-        if [ -n "$SESS_ID" ]; then
-            SESS_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$SESS_ID'.encode()).hexdigest()[:16])")
-        fi
-
         # Download fresh client if missing
         if [ ! -f "$TUNNEL_PY" ]; then
             log "Downloading tunnel client"
@@ -103,7 +110,7 @@ TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
                 --account-hash "$ACCT_HASH" --session-hash "$SESS_HASH" --relay-auth "$RELAY_AUTH" \
                 > /tmp/relay-tunnel.log 2>&1 &
             sleep 3
-            if pgrep -f "tunnel.py.*--name $TUNNEL_NAME" >/dev/null 2>&1; then
+            if pgrep -f "tunnel.py.*--port $PORT" >/dev/null 2>&1; then
                 TUNNEL_ADDR="https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site"
                 log "Tunnel started: $TUNNEL_ADDR"
             else
