@@ -116,6 +116,8 @@ state = {
     'tunnel_name': '$TUNNEL_NAME',
     'proxy_port': $PORT,
     'auth': '${RELAY_AUTH:-}',
+    'account_hash': '${ACCT_HASH:-}',
+    'session_hash': '${SESS_HASH:-}',
 }
 json.dump(state, open('$STATE', 'w'), indent=2)
 "

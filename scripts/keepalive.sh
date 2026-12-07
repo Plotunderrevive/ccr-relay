@@ -33,8 +33,13 @@ while true; do
         TNAME=$(python3 -I -c "import json; print(json.load(open('/tmp/relay-state.json')).get('tunnel_name',''))")
         if [ -n "$TNAME" ] && ! pgrep -f "tunnel.py.*--name $TNAME" >/dev/null 2>&1; then
             log "Tunnel dead, restarting: $TNAME"
+            RELAY_AUTH=$(python3 -I -c "import json; print(json.load(open('/tmp/relay-state.json')).get('auth',''))")
+            ACCT_HASH=$(python3 -I -c "import json; print(json.load(open('/tmp/relay-state.json')).get('account_hash',''))")
+            SESS_HASH=$(python3 -I -c "import json; print(json.load(open('/tmp/relay-state.json')).get('session_hash',''))")
             cd "$RELAY_DIR"
-            TUNNEL_TOKEN="$TUNNEL_TOKEN" nohup python3 scripts/tunnel.py --port "$PORT" --name "$TNAME" > /tmp/relay-tunnel.log 2>&1 &
+            TUNNEL_TOKEN="$TUNNEL_TOKEN" nohup python3 scripts/tunnel.py --port "$PORT" --name "$TNAME" \
+                --account-hash "$ACCT_HASH" --session-hash "$SESS_HASH" --relay-auth "$RELAY_AUTH" \
+                > /tmp/relay-tunnel.log 2>&1 &
             sleep 3
         fi
     fi
