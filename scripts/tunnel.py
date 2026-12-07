@@ -159,7 +159,7 @@ def main():
                     opened = True; backoff = 1; api.session = d.get('session', '')
                     got = d.get('got', {})
                     if a.relay_auth and not got.get('relay_auth'):
-                        say('ВНИМАНИЕ: сервер не получил relay_auth — потребитель не найдёт туннель')
+                        sys.exit('ФАТАЛЬНО: сервер не получил relay_auth — потребитель не найдёт туннель. Выход.')
                     say('туннель поднят:', d['urls']['path'])
                     say('   (или свой поддомен:', d['urls']['subdomain'] + ')')
                     if got:
