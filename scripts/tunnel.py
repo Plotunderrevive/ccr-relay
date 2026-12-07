@@ -157,8 +157,13 @@ def main():
                     if st != 200:
                         raise RuntimeError(f'open {st}: {d}')
                     opened = True; backoff = 1; api.session = d.get('session', '')
+                    got = d.get('got', {})
+                    if a.relay_auth and not got.get('relay_auth'):
+                        say('ВНИМАНИЕ: сервер не получил relay_auth — потребитель не найдёт туннель')
                     say('туннель поднят:', d['urls']['path'])
                     say('   (или свой поддомен:', d['urls']['subdomain'] + ')')
+                    if got:
+                        say(f'   сервер получил: relay_auth={got.get("relay_auth")}, account_hash={got.get("account_hash")}, session_hash={got.get("session_hash")}')
                     say(f'   запросы идут на http://{a.host}:{a.port}; закрыть — Ctrl+C')
                 st, d = api.call('poll', timeout=45, headers={'X-Wait': '25'})
                 if st == 401:
