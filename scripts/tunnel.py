@@ -147,7 +147,11 @@ def main():
                     if a.account_hash: open_hdrs['X-Account-Hash'] = a.account_hash
                     if a.session_hash: open_hdrs['X-Session-Hash'] = a.session_hash
                     if a.relay_auth: open_hdrs['X-Relay-Auth'] = a.relay_auth
-                    st, d = api.call('open', {}, headers=open_hdrs)
+                    open_body = {}
+                    if a.relay_auth: open_body['relay_auth'] = a.relay_auth
+                    if a.account_hash: open_body['account_hash'] = a.account_hash
+                    if a.session_hash: open_body['session_hash'] = a.session_hash
+                    st, d = api.call('open', open_body, headers=open_hdrs)
                     if st in (401, 409, 400):
                         sys.exit(f'сервер отказал ({st}): {d.get("error")}')
                     if st != 200:
