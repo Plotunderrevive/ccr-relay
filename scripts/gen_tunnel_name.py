@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""Generate a random tunnel name from 3 English words."""
-import random, sys
+"""Generate a tunnel name from 3 English words.
+
+With an argument (the session hash), the name is derived from it deterministically: the same chat gets the same
+tunnel name on every wake, so the tunnel address stays stable and old names do not pile up on the server.
+Without an argument the name is random (old behaviour)."""
+import hashlib, random, sys
 
 WORDS = [
     "alpha","blade","calm","dart","echo","flame","glow","haze","iron","jade",
@@ -15,8 +19,9 @@ WORDS = [
     "orbit","prism","raven","slate","torch","umber","vortex","willow","oxide","spark",
 ]
 
-def gen():
-    return "-".join(random.sample(WORDS, 3))
+def gen(seed=None):
+    rnd = random.Random(hashlib.sha256(seed.encode()).digest()) if seed else random
+    return "-".join(rnd.sample(WORDS, 3))
 
 if __name__ == "__main__":
-    print(gen())
+    print(gen(sys.argv[1].strip() if len(sys.argv) > 1 and sys.argv[1].strip() else None))

@@ -64,12 +64,6 @@ TUNNEL_PY="$RELAY_DIR/scripts/tunnel.py"
 TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
 
 {
-    # Generate random name if not set
-    if [ -z "$TUNNEL_NAME" ]; then
-        TUNNEL_NAME=$(python3 -I "$RELAY_DIR/scripts/gen_tunnel_name.py")
-        log "Generated tunnel name: $TUNNEL_NAME"
-    fi
-
     # Compute hashes for tunnel registration
     ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
     # Внешний id чата (cse_…). Его видит и создатель сессии. Внутренний UUID оставляем запасом.
@@ -83,6 +77,13 @@ TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
         SESS_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$SESS_ID'.encode()).hexdigest()[:16])")
     fi
 
+    # Name: fixed TUNNEL_NAME, else derived from the session hash (same chat = same name on every wake,
+    # /tmp with the old state does not survive sleep), else random.
+    if [ -z "$TUNNEL_NAME" ]; then
+        TUNNEL_NAME=$(python3 -I "$RELAY_DIR/scripts/gen_tunnel_name.py" "$SESS_HASH")
+        log "Tunnel name: $TUNNEL_NAME (${SESS_HASH:+from session hash}${SESS_HASH:-random})"
+    fi
+
     if pgrep -f "tunnel.py.*--port $PORT" >/dev/null 2>&1; then
         # Tunnel already running (possibly from another SessionStart hook invocation)
         if [ -f "$STATE" ]; then
@@ -94,7 +95,7 @@ TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
         # Close any stale tunnel name from a previous session
         if [ -f "$STATE" ]; then
             OLD_TNAME=$(python3 -I -c "import json; print(json.load(open('$STATE')).get('tunnel_name',''))")
-            if [ -n "$OLD_TNAME" ] && [ -f "$TUNNEL_PY" ]; then
+            if [ -n "$OLD_TNAME" ] && [ "$OLD_TNAME" != "$TUNNEL_NAME" ] && [ -f "$TUNNEL_PY" ]; then
                 log "Closing stale tunnel: $OLD_TNAME"
                 TUNNEL_TOKEN="$TUNNEL_TOKEN" python3 "$TUNNEL_PY" --port "$PORT" --name "$OLD_TNAME" --close >> "$LOG" 2>&1 || true
             fi
