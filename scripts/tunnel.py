@@ -18,6 +18,12 @@ DEFAULT_SERVER = 'https://tunnel.necoradze-vibe.site'
 UA = 'tunnel-client/1'
 
 
+class _Req(urllib.request.Request):
+    """Request that preserves header case (urllib.capitalize lowercases after the first char)."""
+    def add_header(self, key, val):
+        self.headers[key] = val
+
+
 def say(*a):
     print(time.strftime('[%H:%M:%S]'), *a, flush=True)
 
@@ -29,11 +35,11 @@ class Api:
     def call(self, ep, body=None, timeout=40, headers=None):
         url = f'{self.server}/_t/{ep}?name={self.name}' + (f'&s={self.session}' if self.session else '')
         data = json.dumps(body).encode() if body is not None else (b'' if ep != 'poll' else None)
-        req = urllib.request.Request(url, data=data, method='GET' if data is None else 'POST')
-        if self.token:
-            req.add_header('Authorization', 'Bearer ' + self.token)
+        req = _Req(url, data=data, method='GET' if data is None else 'POST')
         req.add_header('User-Agent', UA)
         req.add_header('Content-Type', 'application/json')
+        if self.token:
+            req.add_header('Authorization', 'Bearer ' + self.token)
         if self.session:
             req.add_header('X-Session', self.session)
         for k, v in (headers or {}).items():
