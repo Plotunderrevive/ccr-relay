@@ -82,7 +82,22 @@ TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
         SESS_HASH=$(python3 -I -c "import hashlib; print(hashlib.sha256('$SESS_ID'.encode()).hexdigest()[:16])")
     fi
 
-    if ! pgrep -f "tunnel.py.*--name $TUNNEL_NAME" >/dev/null 2>&1; then
+    if pgrep -f "tunnel.py.*--port $PORT" >/dev/null 2>&1; then
+        # Tunnel already running (possibly from another SessionStart hook invocation)
+        if [ -f "$STATE" ]; then
+            TUNNEL_NAME=$(python3 -I -c "import json; print(json.load(open('$STATE')).get('tunnel_name',''))")
+        fi
+        TUNNEL_ADDR="https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site"
+        log "Tunnel already running on :$PORT ($TUNNEL_NAME), skipping"
+    else
+        # Close any stale tunnel name from a previous session
+        if [ -f "$STATE" ]; then
+            OLD_TNAME=$(python3 -I -c "import json; print(json.load(open('$STATE')).get('tunnel_name',''))")
+            if [ -n "$OLD_TNAME" ] && [ -f "$TUNNEL_PY" ]; then
+                log "Closing stale tunnel: $OLD_TNAME"
+                TUNNEL_TOKEN="$TUNNEL_TOKEN" python3 "$TUNNEL_PY" --port "$PORT" --name "$OLD_TNAME" --close >> "$LOG" 2>&1 || true
+            fi
+        fi
         # Download fresh client if missing
         if [ ! -f "$TUNNEL_PY" ]; then
             log "Downloading tunnel client"
@@ -95,7 +110,7 @@ TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
                 --account-hash "$ACCT_HASH" --session-hash "$SESS_HASH" --relay-auth "$RELAY_AUTH" \
                 > /tmp/relay-tunnel.log 2>&1 &
             sleep 3
-            if pgrep -f "tunnel.py.*--name $TUNNEL_NAME" >/dev/null 2>&1; then
+            if pgrep -f "tunnel.py.*--port $PORT" >/dev/null 2>&1; then
                 TUNNEL_ADDR="https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site"
                 log "Tunnel started: $TUNNEL_ADDR"
             else
@@ -103,9 +118,6 @@ TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
                 log "ERROR: Tunnel failed to start"
             fi
         fi
-    else
-        TUNNEL_ADDR="https://${TUNNEL_NAME}.tunnel.necoradze-vibe.site"
-        log "Tunnel already running: $TUNNEL_NAME"
     fi
 
     # Save state for the agent to report
