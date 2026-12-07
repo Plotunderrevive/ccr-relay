@@ -72,7 +72,8 @@ TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
 
     # Compute hashes for tunnel registration
     ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
-    SESS_ID="${CLAUDE_CODE_SESSION_ID:-}"
+    # Внешний id чата (cse_…). Его видит и создатель сессии. Внутренний UUID оставляем запасом.
+    SESS_ID="${CLAUDE_CODE_REMOTE_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
     ACCT_HASH=""
     SESS_HASH=""
     if [ -n "$ACCT_UUID" ]; then
