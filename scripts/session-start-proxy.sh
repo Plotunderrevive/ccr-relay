@@ -151,7 +151,13 @@ fi
 
 # --- Auto smoke test (background, non-blocking) ---
 if [ -n "${TUNNEL_ADDR:-}" ]; then
-    (sleep 5 && TUNNEL_TOKEN="${TUNNEL_TOKEN:-}" bash "$RELAY_DIR/scripts/smoke_test.sh" --quick "$TUNNEL_ADDR" "${RELAY_AUTH:-}") >> "$LOG" 2>&1 &
+    SMOKE_MARKER="/root/.relay-smoke-done"
+    if [ ! -f "$SMOKE_MARKER" ]; then
+        # First SessionStart after container setup: full smoke (includes haiku check)
+        (sleep 5 && TUNNEL_TOKEN="${TUNNEL_TOKEN:-}" bash "$RELAY_DIR/scripts/smoke_test.sh" "$TUNNEL_ADDR" "${RELAY_AUTH:-}" && touch "$SMOKE_MARKER") >> "$LOG" 2>&1 &
+    else
+        (sleep 5 && TUNNEL_TOKEN="${TUNNEL_TOKEN:-}" bash "$RELAY_DIR/scripts/smoke_test.sh" --quick "$TUNNEL_ADDR" "${RELAY_AUTH:-}") >> "$LOG" 2>&1 &
+    fi
 fi
 
 log "SessionStart hook complete"
