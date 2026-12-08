@@ -67,7 +67,10 @@ TUNNEL_URL="https://tunnel.necoradze-vibe.site/_t/client.py"
     # Compute hashes for tunnel registration
     ACCT_UUID="${CLAUDE_CODE_ACCOUNT_UUID:-}"
     # Внешний id чата (cse_…). Его видит и создатель сессии. Внутренний UUID оставляем запасом.
-    SESS_ID="${CLAUDE_CODE_REMOTE_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
+    # Оба пусты в раннем хуке на части контейнеров (REMOTE доезжает позже, к моменту an_bootstrap).
+    # Тогда берём hostname — id контейнера: непустой, уникален на контейнер, стабилен между пробуждениями.
+    # Так session-hash всегда непуст → туннель попадает в keyed (платим по keyed на уровне аккаунта).
+    SESS_ID="${CLAUDE_CODE_REMOTE_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-$(hostname)}}"
     ACCT_HASH=""
     SESS_HASH=""
     if [ -n "$ACCT_UUID" ]; then
