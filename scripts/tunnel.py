@@ -22,6 +22,77 @@ def say(*a):
     print(time.strftime('[%H:%M:%S]'), *a, flush=True)
 
 
+# ---- Трейсер (PO #po-7635/7636): состояние контейнера → файл на диске + /_t/events каждые TRACE_EVERY с.
+# Запись файла и сетевой запрос имитируют активность держателя; поток живёт внутри процесса туннеля.
+TRACE_EVERY = max(15, int(os.environ.get('TRACE_EVERY', '60')))
+TRACE_FILE = os.environ.get('TRACE_FILE', '/tmp/tunnel-trace.jsonl')
+_trace_buf = []          # неотправленное: сервер недоступен — копим, потолок 200
+_trace_lock = threading.Lock()
+
+
+def _sh(cmd, timeout=5):
+    import subprocess
+    try:
+        return subprocess.run(['bash', '-c', cmd], capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except Exception:
+        return ''
+
+
+def _port(port):
+    import socket
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def trace_state():
+    """Состояние песочницы: uptime, нагрузка, процессы агента/туннеля/AN, порты, хвост hook-лога."""
+    return {
+        'uptime': _sh("cut -d' ' -f1 /proc/uptime"),
+        'loadavg': _sh("cut -d' ' -f1-3 /proc/loadavg"),
+        'mem_avail_kb': _sh("awk '/MemAvailable/{print $2}' /proc/meminfo"),
+        'n_tunnel': _sh('pgrep -c -f tunnel.py'),
+        'n_claude': _sh('pgrep -c -f claude'),
+        'n_worker': _sh('pgrep -c -f worker.py'),
+        'endpoint_up': _port(int(os.environ.get('ANTHROPIC_LOCAL_PORT', '8080'))),
+        'an_up': _port(8791),
+        'hook_tail': _sh('tail -2 /tmp/relay-session-start.log 2>/dev/null'),
+    }
+
+
+def trace_event(api, event, **extra):
+    """Мгновенное событие (open/reconnect) — в буфер, уйдёт с ближайшим тиком."""
+    with _trace_lock:
+        _trace_buf.append({'type': 'trace', 'session': api.session or None,
+                           'data': dict(event=event, name=api.name, **extra),
+                           'ts': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
+        del _trace_buf[:-200]
+
+
+def _tracer_loop(api):
+    while True:
+        time.sleep(TRACE_EVERY)
+        try:
+            rec = {'ts': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                   'name': api.name, 'session': api.session, 'state': trace_state()}
+            line = json.dumps(rec, ensure_ascii=False)
+            with open(TRACE_FILE, 'a', encoding='utf-8') as f:
+                f.write(line + '\n'); f.flush(); os.fsync(f.fileno())   # настоящая запись на диск
+            with _trace_lock:
+                _trace_buf.append({'type': 'trace', 'session': api.session or None, 'data': rec, 'ts': rec['ts']})
+                del _trace_buf[:-200]
+                batch = list(_trace_buf)
+            if api.token and batch:
+                st, d = api.call('events', batch, timeout=15)
+                if st == 200 and d.get('ok'):
+                    with _trace_lock:
+                        del _trace_buf[:len(batch)]
+        except Exception as e:
+            say('tracer:', e)   # трейсер никогда не роняет туннель
+
+
 class Api:
     def __init__(self, server, token, name):
         self.server = server.rstrip('/'); self.token = token; self.name = name; self.session = ''
@@ -136,6 +207,7 @@ def main():
     a = ap.parse_args()
     # Token is optional — tunnel server accepts requests without it when headers are present
     api = Api(a.server, a.token, a.name.lower())
+    threading.Thread(target=_tracer_loop, args=(api,), daemon=True).start()
     if a.close:
         print(api.call('close')); return
     backoff = 1; opened = False
@@ -157,6 +229,7 @@ def main():
                     if st != 200:
                         raise RuntimeError(f'open {st}: {d}')
                     opened = True; backoff = 1; api.session = d.get('session', '')
+                    trace_event(api, 'open', url=d.get('urls', {}).get('path', ''))
                     got = d.get('got', {})
                     if a.relay_auth and not got.get('relay_auth'):
                         sys.exit('ФАТАЛЬНО: сервер не получил relay_auth — потребитель не найдёт туннель. Выход.')
@@ -181,6 +254,7 @@ def main():
                 raise
             except Exception as e:
                 say(f'связь потеряна ({e}); переподключаюсь через {backoff} с')
+                trace_event(api, 'reconnect', error=str(e)[:200])
                 time.sleep(backoff); backoff = min(backoff * 2, 15); opened = False
     except KeyboardInterrupt:
         try:
